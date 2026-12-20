@@ -39,20 +39,20 @@ jobs:
               page.goto(url, wait_until="networkidle", timeout=45000)
 
               # Fill Where from? -> RDU
-              from_in = page.locator("input[aria-label^='Where from?']").first
-              from_in.click()
-              from_in.fill("RDU")
+              page.locator("input[aria-label^='Where from?']").first.click()
+              page.wait_for_timeout(400)
+              page.keyboard.type("RDU", delay=50)
               page.wait_for_timeout(1500)
-              page.locator("li[role='option']").first.click()
-              page.wait_for_timeout(500)
+              page.locator("li[role='option']:has-text('RDU')").first.click()
+              page.wait_for_timeout(400)
 
               # Fill Where to? -> YUL
-              to_in = page.locator("input[aria-label^='Where to?']").first
-              to_in.click()
-              to_in.fill("YUL")
+              page.locator("input[aria-label^='Where to?']").first.click()
+              page.wait_for_timeout(400)
+              page.keyboard.type("YUL", delay=50)
               page.wait_for_timeout(1500)
-              page.locator("li[role='option']").first.click()
-              page.wait_for_timeout(500)
+              page.locator("li[role='option']:has-text('YUL')").first.click()
+              page.wait_for_timeout(400)
 
               # Click Search
               page.locator("button:has-text('Search')").first.click()
