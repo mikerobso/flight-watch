@@ -13,14 +13,12 @@ jobs:
           python-version: '3.12'
       - run: pip install playwright requests
       - run: playwright install chromium --with-deps
-      - name: Test search vs booking
+      - name: Inspect booking page and click Search
         run: |
           python - << 'EOF'
-          import re
           from playwright.sync_api import sync_playwright
 
-          booking_url = "https://www.google.com/travel/flights/booking?tfs=CBwQAhpHEgoyMDI3LTA1LTIwIiAKA1JEVRIKMjAyNy0wNS0yMBoDWVVMKgJBQzIEODY3NCgAagcIARIDUkRVcgwIAhIIL20vMDUycDcaRxIKMjAyNy0wNS0yNCIgCgNZVUwSCjIwMjctMDUtMjQaA1JEVSoCQUMyBDg2NzMoAGoMCAISCC9tLzA1MnA3cgcIARIDUkRVQAFAAUgBcAGCAQsI____________AZgBAQ&tfu=EgIIACIA&hl=en&gl=us&curr=USD"
-          search_url = booking_url.replace("/flights/booking?", "/flights/search?")
+          url = "https://www.google.com/travel/flights/booking?tfs=CBwQAhpHEgoyMDI3LTA1LTIwIiAKA1JEVRIKMjAyNy0wNS0yMBoDWVVMKgJBQzIEODY3NCgAagcIARIDUkRVcgwIAhIIL20vMDUycDcaRxIKMjAyNy0wNS0yNCIgCgNZVUwSCjIwMjctMDUtMjQaA1JEVSoCQUMyBDg2NzMoAGoMCAISCC9tLzA1MnA3cgcIARIDUkRVQAFAAUgBcAGCAQsI____________AZgBAQ&tfu=EgIIACIA&hl=en&gl=us&curr=USD"
 
           with sync_playwright() as p:
               browser = p.chromium.launch(
@@ -34,56 +32,25 @@ jobs:
               )
               page = ctx.new_page()
               page.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
+              errs = []
+              page.on("pageerror", lambda e: errs.append(str(e)))
+              page.on("console", lambda m: errs.append(f"console.{m.type}: {m.text}") if m.type in ("error", "warning") else None)
+              page.goto(url, wait_until="networkidle", timeout=45000)
 
-              def dump_rpcs(label, target_url):
-                  rpcs = []
-                  def on_resp(resp):
-                      if "FlightsFrontendUi" in resp.url:
-                          name = resp.url.split("/")[-1].split("?")[0]
-                          try:
-                              t = resp.text()
-                              rpcs.append(f"{name}:{resp.status}:len={len(t)}")
-                          except Exception as e:
-                              rpcs.append(f"{name}:{resp.status}:err={e}")
-                  page.on("response", on_resp)
-                  page.goto(target_url, wait_until="domcontentloaded", timeout=45000)
-                  try:
-                      page.wait_for_load_state("networkidle", timeout=15000)
-                  except Exception:
-                      page.wait_for_timeout(4000)
-                  page.remove_listener("response", on_resp)
+              inputs = page.evaluate("() => [...document.querySelectorAll('input')].map(i => [i.getAttribute('aria-label'), i.value])")
+              print("INPUTS:", inputs[:12])
+              print("ERRORS:", errs[:10])
+              print("COOKIES:", [(c['name'], c['domain']) for c in ctx.cookies()])
+
+              # Click Search button and see what happens!
+              btn = page.locator("button:has-text('Search')").first
+              print("Search btn visible:", btn.is_visible())
+              if btn.is_visible():
+                  btn.click()
+                  page.wait_for_timeout(8000)
+                  print("AFTER CLICK URL:", page.url)
                   txt = page.inner_text("body")
-                  print(f"=== {label} ===")
-                  print("Final URL:", page.url)
-                  print("RPCs:", rpcs)
-                  print("Has Air Canada:", "Air Canada" in txt, "Has 2,809:", "2,809" in txt, "Has Standard:", "Standard" in txt)
-                  print("Snippet:", txt[:450].replace("\n", " | "))
-                  return txt
-
-              dump_rpcs("BOOKING", booking_url)
-              dump_rpcs("SEARCH", search_url)
-
-              # Also try typing RDU -> YUL on the search page!
-              print("=== INTERACTIVE SEARCH ===")
-              page.goto("https://www.google.com/travel/flights?hl=en&gl=us&curr=USD", wait_until="networkidle", timeout=45000)
-              # Check if Search button click on booking_url works after loading
-              rpcs2 = []
-              def on_resp2(resp):
-                  if "FlightsFrontendUi" in resp.url:
-                      name = resp.url.split("/")[-1].split("?")[0]
-                      rpcs2.append(f"{name}:{resp.status}")
-              page.on("response", on_resp2)
-              # Try navigating to simple search URL for RDU-YUL
-              simple = "https://www.google.com/travel/flights?q=Flights%20to%20YUL%20from%20RDU%20on%202027-05-20%20through%202027-05-24&hl=en&gl=us&curr=USD"
-              page.goto(simple, wait_until="domcontentloaded", timeout=45000)
-              try:
-                  page.wait_for_load_state("networkidle", timeout=15000)
-              except Exception:
-                  page.wait_for_timeout(5000)
-              txt3 = page.inner_text("body")
-              print("Simple URL:", page.url)
-              print("Simple RPCs:", rpcs2)
-              print("Simple Has Air Canada:", "Air Canada" in txt3, "Has $:", "$" in txt3)
-              print("Simple Snippet:", txt3[:500].replace("\n", " | "))
+                  print("AFTER CLICK has Air Canada:", "Air Canada" in txt, "has Standard:", "Standard" in txt, "has $:", "$" in txt)
+                  print("AFTER CLICK SNIPPET:", txt[:600].replace("\n", " | "))
               browser.close()
           EOF
