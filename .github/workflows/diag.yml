@@ -13,9 +13,10 @@ jobs:
           python-version: '3.12'
       - run: pip install playwright requests
       - run: playwright install chromium --with-deps
-      - name: Inspect booking page and click Search
+      - name: Test interactive search
         run: |
           python - << 'EOF'
+          import re
           from playwright.sync_api import sync_playwright
 
           url = "https://www.google.com/travel/flights/booking?tfs=CBwQAhpHEgoyMDI3LTA1LTIwIiAKA1JEVRIKMjAyNy0wNS0yMBoDWVVMKgJBQzIEODY3NCgAagcIARIDUkRVcgwIAhIIL20vMDUycDcaRxIKMjAyNy0wNS0yNCIgCgNZVUwSCjIwMjctMDUtMjQaA1JEVSoCQUMyBDg2NzMoAGoMCAISCC9tLzA1MnA3cgcIARIDUkRVQAFAAUgBcAGCAQsI____________AZgBAQ&tfu=EgIIACIA&hl=en&gl=us&curr=USD"
@@ -32,25 +33,38 @@ jobs:
               )
               page = ctx.new_page()
               page.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
-              errs = []
-              page.on("pageerror", lambda e: errs.append(str(e)))
-              page.on("console", lambda m: errs.append(f"console.{m.type}: {m.text}") if m.type in ("error", "warning") else None)
+              rpcs = []
+              page.on("response", lambda r: rpcs.append(f"{r.url.split('/')[-1].split('?')[0]}:{r.status}") if "FlightsFrontendService" in r.url else None)
+
               page.goto(url, wait_until="networkidle", timeout=45000)
 
-              inputs = page.evaluate("() => [...document.querySelectorAll('input')].map(i => [i.getAttribute('aria-label'), i.value])")
-              print("INPUTS:", inputs[:12])
-              print("ERRORS:", errs[:10])
-              print("COOKIES:", [(c['name'], c['domain']) for c in ctx.cookies()])
+              # Fill Where from? -> RDU
+              from_in = page.locator("input[aria-label^='Where from?']").first
+              from_in.click()
+              from_in.fill("RDU")
+              page.wait_for_timeout(1500)
+              page.locator("li[role='option']").first.click()
+              page.wait_for_timeout(500)
 
-              # Click Search button and see what happens!
-              btn = page.locator("button:has-text('Search')").first
-              print("Search btn visible:", btn.is_visible())
-              if btn.is_visible():
-                  btn.click()
-                  page.wait_for_timeout(8000)
-                  print("AFTER CLICK URL:", page.url)
-                  txt = page.inner_text("body")
-                  print("AFTER CLICK has Air Canada:", "Air Canada" in txt, "has Standard:", "Standard" in txt, "has $:", "$" in txt)
-                  print("AFTER CLICK SNIPPET:", txt[:600].replace("\n", " | "))
+              # Fill Where to? -> YUL
+              to_in = page.locator("input[aria-label^='Where to?']").first
+              to_in.click()
+              to_in.fill("YUL")
+              page.wait_for_timeout(1500)
+              page.locator("li[role='option']").first.click()
+              page.wait_for_timeout(500)
+
+              # Click Search
+              page.locator("button:has-text('Search')").first.click()
+              try:
+                  page.wait_for_load_state("networkidle", timeout=15000)
+              except Exception:
+                  pass
+              page.wait_for_timeout(4000)
+              txt = page.inner_text("body")
+              print("STEP1 URL:", page.url[:140])
+              print("STEP1 RPCs:", rpcs)
+              print("STEP1 Has Air Canada:", "Air Canada" in txt, "Has Nonstop:", "Nonstop" in txt)
+              print("STEP1 SNIPPET:", txt[:700].replace("\n", " | "))
               browser.close()
           EOF
