@@ -33,8 +33,7 @@ jobs:
       - name: Run flight price check
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-          HEADLESS: "0"
-        run: xvfb-run --auto-servernum python flight_watch.py --debug
+        run: python flight_watch.py --debug
 
       - name: Commit updated prices.json
         run: |
