@@ -1,5 +1,6 @@
 import json
 import os
+import platform
 import re
 import sys
 from datetime import datetime, timezone
@@ -44,26 +45,43 @@ def notify(title: str, body: str, url: str, priority: str = "default", tags: str
 def fetch_standard_price(url: str, debug: bool = False) -> int | None:
     try:
         with sync_playwright() as p:
+            headless = os.environ.get("HEADLESS", "1") != "0"
             browser = p.chromium.launch(
-                headless=True, channel="chromium",
+                headless=headless,
+                channel="chromium",
                 args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
+            )
+            os_token = (
+                "X11; Linux x86_64"
+                if platform.system() == "Linux"
+                else "Macintosh; Intel Mac OS X 10_15_7"
             )
             context = browser.new_context(
                 locale="en-US",
                 timezone_id="America/New_York",
                 viewport={"width": 1440, "height": 900},
                 user_agent=(
-                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                    f"Mozilla/5.0 ({os_token}) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) "
                     f"Chrome/{browser.version} Safari/537.36"
                 ),
             )
             page = context.new_page()
             page.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
+            rpc_info = []
+
+            def on_response(resp):
+                if "GetBookingResults" in resp.url:
+                    try:
+                        body_txt = resp.text()
+                        rpc_info.append(f"status={resp.status} len={len(body_txt)} has_std={'Standard' in body_txt}")
+                    except Exception as ex:
+                        rpc_info.append(f"status={resp.status} err={ex}")
+
+            page.on("response", on_response)
             page.goto(url, wait_until="domcontentloaded", timeout=45000)
             try:
-                page.wait_for_selector("text=Standard", timeout=15000)
-                page.wait_for_timeout(2000)
+                page.wait_for_load_state("networkidle", timeout=20000)
             except Exception:
                 page.wait_for_timeout(5000)
             final_url = page.url
@@ -79,6 +97,7 @@ def fetch_standard_price(url: str, debug: bool = False) -> int | None:
 
     if debug:
         print(f"Final URL: {final_url}")
+        print(f"GetBookingResults RPCs: {rpc_info}")
         print(f"Raw matches near 'Standard': {prices} -> Filtered: {valid}")
         if not valid:
             idx = text.lower().find("standard")
