@@ -1,0 +1,88 @@
+name: Diag
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            browser: firefox
+          - os: ubuntu-latest
+            browser: webkit
+          - os: macos-latest
+            browser: chromium
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright requests
+      - run: playwright install ${{ matrix.browser }} --with-deps
+        if: runner.os == 'Linux'
+      - run: playwright install ${{ matrix.browser }}
+        if: runner.os == 'macOS'
+      - name: Test scrape
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          python - << 'EOF'
+          import os, re
+          from playwright.sync_api import sync_playwright
+
+          url = "https://www.google.com/travel/flights/booking?tfs=CBwQAhpHEgoyMDI3LTA1LTIwIiAKA1JEVRIKMjAyNy0wNS0yMBoDWVVMKgJBQzIEODY3NCgAagcIARIDUkRVcgwIAhIIL20vMDUycDcaRxIKMjAyNy0wNS0yNCIgCgNZVUwSCjIwMjctMDUtMjQaA1JEVSoCQUMyBDg2NzMoAGoMCAISCC9tLzA1MnA3cgcIARIDUkRVQAFAAUgBcAGCAQsI____________AZgBAQ&tfu=EgIIACIA&hl=en&gl=us&curr=USD"
+          bname = os.environ["BROWSER"]
+
+          with sync_playwright() as p:
+              if bname == "chromium":
+                  browser = p.chromium.launch(
+                      headless=True, channel="chromium",
+                      args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
+                  )
+                  ctx = browser.new_context(
+                      locale="en-US", timezone_id="America/New_York",
+                      viewport={"width": 1440, "height": 900},
+                      user_agent=f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{browser.version} Safari/537.36",
+                  )
+              elif bname == "firefox":
+                  browser = p.firefox.launch(headless=True)
+                  ctx = browser.new_context(
+                      locale="en-US", timezone_id="America/New_York",
+                      viewport={"width": 1440, "height": 900},
+                  )
+              else:
+                  browser = p.webkit.launch(headless=True)
+                  ctx = browser.new_context(
+                      locale="en-US", timezone_id="America/New_York",
+                      viewport={"width": 1440, "height": 900},
+                  )
+              page = ctx.new_page()
+              page.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
+              rpcs = []
+              def on_resp(resp):
+                  if "GetBookingResults" in resp.url:
+                      try:
+                          t = resp.text()
+                          rpcs.append(f"status={resp.status} len={len(t)} std={'Standard' in t}")
+                      except Exception as e:
+                          rpcs.append(f"err={e}")
+              page.on("response", on_resp)
+              page.goto(url, wait_until="domcontentloaded", timeout=45000)
+              try:
+                  page.wait_for_load_state("networkidle", timeout=20000)
+              except Exception:
+                  page.wait_for_timeout(5000)
+              text = page.inner_text("body")
+              browser.close()
+
+          matches = [int(m.replace(",", "")) for m in re.findall(r"Standard.{0,140}?\$([\d,]+)", text, re.DOTALL | re.IGNORECASE)]
+          valid = [x for x in matches if x >= 500]
+          print(f"[{bname}] RPCs={rpcs}")
+          print(f"[{bname}] matches={matches} valid={valid}")
+          if not valid:
+              print(f"[{bname}] SNIPPET: {text[:400]!r}")
+          EOF
