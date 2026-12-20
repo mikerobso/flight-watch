@@ -50,7 +50,7 @@ def parse_tfs_legs(url: str) -> dict:
     tfs = qs["tfs"][0]
     raw = base64.urlsafe_b64decode(tfs + "=" * (-len(tfs) % 4))
     legs = re.findall(
-        rb"([A-Z]{3}).{1,4}(\d{4}-\d{2}-\d{2}).{1,4}([A-Z]{3}).{1,6}AC.{1,4}(\d{3,4})",
+        rb"([A-Z]{3}).{1,4}?(\d{4}-\d{2}-\d{2}).{1,4}?([A-Z]{3}).{1,4}?AC2.(\d{1,5})",
         raw,
         re.DOTALL,
     )
