@@ -5,84 +5,85 @@ on:
 
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            browser: firefox
-          - os: ubuntu-latest
-            browser: webkit
-          - os: macos-latest
-            browser: chromium
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: pip install playwright requests
-      - run: playwright install ${{ matrix.browser }} --with-deps
-        if: runner.os == 'Linux'
-      - run: playwright install ${{ matrix.browser }}
-        if: runner.os == 'macOS'
-      - name: Test scrape
-        env:
-          BROWSER: ${{ matrix.browser }}
+      - run: playwright install chromium --with-deps
+      - name: Test search vs booking
         run: |
           python - << 'EOF'
-          import os, re
+          import re
           from playwright.sync_api import sync_playwright
 
-          url = "https://www.google.com/travel/flights/booking?tfs=CBwQAhpHEgoyMDI3LTA1LTIwIiAKA1JEVRIKMjAyNy0wNS0yMBoDWVVMKgJBQzIEODY3NCgAagcIARIDUkRVcgwIAhIIL20vMDUycDcaRxIKMjAyNy0wNS0yNCIgCgNZVUwSCjIwMjctMDUtMjQaA1JEVSoCQUMyBDg2NzMoAGoMCAISCC9tLzA1MnA3cgcIARIDUkRVQAFAAUgBcAGCAQsI____________AZgBAQ&tfu=EgIIACIA&hl=en&gl=us&curr=USD"
-          bname = os.environ["BROWSER"]
+          booking_url = "https://www.google.com/travel/flights/booking?tfs=CBwQAhpHEgoyMDI3LTA1LTIwIiAKA1JEVRIKMjAyNy0wNS0yMBoDWVVMKgJBQzIEODY3NCgAagcIARIDUkRVcgwIAhIIL20vMDUycDcaRxIKMjAyNy0wNS0yNCIgCgNZVUwSCjIwMjctMDUtMjQaA1JEVSoCQUMyBDg2NzMoAGoMCAISCC9tLzA1MnA3cgcIARIDUkRVQAFAAUgBcAGCAQsI____________AZgBAQ&tfu=EgIIACIA&hl=en&gl=us&curr=USD"
+          search_url = booking_url.replace("/flights/booking?", "/flights/search?")
 
           with sync_playwright() as p:
-              if bname == "chromium":
-                  browser = p.chromium.launch(
-                      headless=True, channel="chromium",
-                      args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
-                  )
-                  ctx = browser.new_context(
-                      locale="en-US", timezone_id="America/New_York",
-                      viewport={"width": 1440, "height": 900},
-                      user_agent=f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{browser.version} Safari/537.36",
-                  )
-              elif bname == "firefox":
-                  browser = p.firefox.launch(headless=True)
-                  ctx = browser.new_context(
-                      locale="en-US", timezone_id="America/New_York",
-                      viewport={"width": 1440, "height": 900},
-                  )
-              else:
-                  browser = p.webkit.launch(headless=True)
-                  ctx = browser.new_context(
-                      locale="en-US", timezone_id="America/New_York",
-                      viewport={"width": 1440, "height": 900},
-                  )
+              browser = p.chromium.launch(
+                  headless=True, channel="chromium",
+                  args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
+              )
+              ctx = browser.new_context(
+                  locale="en-US", timezone_id="America/New_York",
+                  viewport={"width": 1440, "height": 900},
+                  user_agent=f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{browser.version} Safari/537.36",
+              )
               page = ctx.new_page()
               page.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
-              rpcs = []
-              def on_resp(resp):
-                  if "GetBookingResults" in resp.url:
-                      try:
-                          t = resp.text()
-                          rpcs.append(f"status={resp.status} len={len(t)} std={'Standard' in t}")
-                      except Exception as e:
-                          rpcs.append(f"err={e}")
-              page.on("response", on_resp)
-              page.goto(url, wait_until="domcontentloaded", timeout=45000)
+
+              def dump_rpcs(label, target_url):
+                  rpcs = []
+                  def on_resp(resp):
+                      if "FlightsFrontendUi" in resp.url:
+                          name = resp.url.split("/")[-1].split("?")[0]
+                          try:
+                              t = resp.text()
+                              rpcs.append(f"{name}:{resp.status}:len={len(t)}")
+                          except Exception as e:
+                              rpcs.append(f"{name}:{resp.status}:err={e}")
+                  page.on("response", on_resp)
+                  page.goto(target_url, wait_until="domcontentloaded", timeout=45000)
+                  try:
+                      page.wait_for_load_state("networkidle", timeout=15000)
+                  except Exception:
+                      page.wait_for_timeout(4000)
+                  page.remove_listener("response", on_resp)
+                  txt = page.inner_text("body")
+                  print(f"=== {label} ===")
+                  print("Final URL:", page.url)
+                  print("RPCs:", rpcs)
+                  print("Has Air Canada:", "Air Canada" in txt, "Has 2,809:", "2,809" in txt, "Has Standard:", "Standard" in txt)
+                  print("Snippet:", txt[:450].replace("\n", " | "))
+                  return txt
+
+              dump_rpcs("BOOKING", booking_url)
+              dump_rpcs("SEARCH", search_url)
+
+              # Also try typing RDU -> YUL on the search page!
+              print("=== INTERACTIVE SEARCH ===")
+              page.goto("https://www.google.com/travel/flights?hl=en&gl=us&curr=USD", wait_until="networkidle", timeout=45000)
+              # Check if Search button click on booking_url works after loading
+              rpcs2 = []
+              def on_resp2(resp):
+                  if "FlightsFrontendUi" in resp.url:
+                      name = resp.url.split("/")[-1].split("?")[0]
+                      rpcs2.append(f"{name}:{resp.status}")
+              page.on("response", on_resp2)
+              # Try navigating to simple search URL for RDU-YUL
+              simple = "https://www.google.com/travel/flights?q=Flights%20to%20YUL%20from%20RDU%20on%202027-05-20%20through%202027-05-24&hl=en&gl=us&curr=USD"
+              page.goto(simple, wait_until="domcontentloaded", timeout=45000)
               try:
-                  page.wait_for_load_state("networkidle", timeout=20000)
+                  page.wait_for_load_state("networkidle", timeout=15000)
               except Exception:
                   page.wait_for_timeout(5000)
-              text = page.inner_text("body")
+              txt3 = page.inner_text("body")
+              print("Simple URL:", page.url)
+              print("Simple RPCs:", rpcs2)
+              print("Simple Has Air Canada:", "Air Canada" in txt3, "Has $:", "$" in txt3)
+              print("Simple Snippet:", txt3[:500].replace("\n", " | "))
               browser.close()
-
-          matches = [int(m.replace(",", "")) for m in re.findall(r"Standard.{0,140}?\$([\d,]+)", text, re.DOTALL | re.IGNORECASE)]
-          valid = [x for x in matches if x >= 500]
-          print(f"[{bname}] RPCs={rpcs}")
-          print(f"[{bname}] matches={matches} valid={valid}")
-          if not valid:
-              print(f"[{bname}] SNIPPET: {text[:400]!r}")
           EOF
